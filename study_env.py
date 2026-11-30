@@ -1,4 +1,6 @@
-"""Continuous student dynamics; discretization is ONLY an agent observation choice."""
+"""Simulate continuous learning, forgetting, fatigue, and terminal rewards.
+Optionally hide practice history for a controlled observation-only comparison.
+"""
 
 from dataclasses import dataclass, asdict
 import math
@@ -22,6 +24,7 @@ class Config:
     gamma: float = 1.0
     fatigue_weight: float = 0.0
     shaped: bool = True
+    observe_practice_history: bool = True
     burnout_threshold: float = 1.0
     break_recovery: float = 0.3
     study_cost: float = 1.6
@@ -182,13 +185,14 @@ class StudyEnv:
     def potential(self):
         return self.c + self.cfg.rho * self.n
 
-    # Return the information that a tabular agent may observe.
-    # Encode the current physical state, time budget, and practice summary.
+    # Return a tabular observation with optional access to practice history.
+    # Keep the same Q-table shape when history is hidden for a controlled test.
     def observation(self):
-        return self.encoder.encode(self.state, self.remaining, self.history)
+        history = self.history if self.cfg.observe_practice_history else 0
+        return self.encoder.encode(self.state, self.remaining, history)
 
-    # Perform one study action and calculate its reward.
-    # Update continuous knowledge, fatigue, history, and terminal conditions.
+    # Perform one action, retaining the continuous dynamics and terminal rewards.
+    # Update the three-attempt practice summary, exposing it only when enabled.
     def step(self, action):
         if self.done:
             raise RuntimeError("Call reset after termination")
@@ -209,6 +213,8 @@ class StudyEnv:
             self.history = 1
             if self.practice_successes / self.practice_count >= 0.5:
                 self.history = 2
+            if not config.observe_practice_history:
+                self.history = 0
         learning_rate, fatigue_rate = self.student
         new_knowledge, consolidated, fatigue = (self.n, self.c, self.f)
         if action == 0:

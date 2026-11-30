@@ -1,4 +1,6 @@
-"""Evaluation on continuous trajectories and sensible observable-only baselines."""
+"""Evaluate continuous trajectories and observable-only baseline policies.
+Provide seed-level summaries and shared Student-t intervals for reports and figures.
+"""
 
 import math
 import numpy as np
@@ -118,9 +120,15 @@ def evaluate(config, policy, student, episodes, seed, reference, bins=3):
     return result
 
 
-# Summarize evaluation metrics by population and method.
-# Average student types within each seed and compute intervals across seeds.
-def aggregate(rows):
+# Summarize independent seed values with an approximate Student-t interval.
+# Return no interval for one seed, and reject an empty or non-finite sample.
+def mean_ci(values):
+    values = np.asarray(values, dtype=float)
+    if values.size == 0 or not np.isfinite(values).all():
+        raise ValueError("Expected at least one finite seed value")
+    mean = float(np.mean(values))
+    if len(values) == 1:
+        return mean, None
     critical = {
         1: 12.706,
         2: 4.303,
@@ -152,6 +160,14 @@ def aggregate(rows):
         28: 2.048,
         29: 2.045,
     }
+    multiplier = critical.get(len(values) - 1, 1.96)
+    half_width = multiplier * np.std(values, ddof=1) / math.sqrt(len(values))
+    return mean, float(half_width)
+
+
+# Summarize evaluation metrics by population and method.
+# Average types within each seed and use the same interval calculation as plots.
+def aggregate(rows):
     result = []
     keys = (
         "task_return",
@@ -186,16 +202,9 @@ def aggregate(rows):
                     means.append(float(np.mean(values)))
                 valid = len(means) == len(seeds)
                 if valid:
-                    output[key] = float(np.mean(means))
+                    output[key], output[key + "_ci95"] = mean_ci(means)
                 else:
                     output[key] = None
-                if valid and len(means) > 1:
-                    output[key + "_ci95"] = float(
-                        critical.get(len(means) - 1, 1.96)
-                        * np.std(means, ddof=1)
-                        / math.sqrt(len(means))
-                    )
-                else:
                     output[key + "_ci95"] = None
             if output["reference_ratio"] is not None:
                 output["mean_meets_85_percent_reference"] = (
