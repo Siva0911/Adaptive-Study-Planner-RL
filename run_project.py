@@ -1,7 +1,5 @@
-"""Run a complete reproducible continuous-state study-planning experiment.
-
-python run_project.py --profile smoke
-python run_project.py --profile full --output results
+"""Run tuning, main evaluation, and controlled sensitivity experiments.
+Pilots share budgets and seeds with a default control; one hides practice history.
 """
 
 from dataclasses import asdict, replace, fields
@@ -26,6 +24,8 @@ PROFILES = (
     LearnerConfig(bins=5, alpha=0.15, epsilon_final=0.0),
 )
 SCENARIOS = {
+    "control": {},
+    "no_practice_history": dict(observe_practice_history=False),
     "short_h8": dict(horizon=8),
     "medium_h14": dict(horizon=14),
     "sparse": dict(shaped=False),
@@ -173,7 +173,7 @@ def oracle_refinement(cfg, grid, evaluation):
 
 
 # Read project.config and apply explicit command-line overrides.
-# Return the selected run settings and validated environment configuration.
+# Default the optional history flag to enabled so existing config files still work.
 def read_settings(args):
     settings = configparser.ConfigParser()
     path = Path(args.config)
@@ -202,7 +202,11 @@ def read_settings(args):
             setattr(args, name, settings.getint(args.profile, name))
     model = {}
     for field in fields(Config):
-        if isinstance(field.default, bool):
+        if field.name == "observe_practice_history":
+            model[field.name] = settings.getboolean(
+                "environment", field.name, fallback=True
+            )
+        elif isinstance(field.default, bool):
             model[field.name] = settings.getboolean("environment", field.name)
         elif isinstance(field.default, int):
             model[field.name] = settings.getint("environment", field.name)
@@ -349,8 +353,8 @@ def select_learners(config, settings, directory):
     return selected
 
 
-# Run all seeds of the main benchmark or one sensitivity scenario.
-# Choose budgets, run seeds in order, and save the completed result tables.
+# Run the main benchmark or a pilot with a shared budget and seed schedule.
+# The default control and history-hidden pilot use these same settings for pairing.
 def run_benchmark(config, selected, settings, directory, populations, scenario=False):
     directory.mkdir(parents=True, exist_ok=True)
     if scenario:
@@ -398,8 +402,8 @@ def run_benchmark(config, selected, settings, directory, populations, scenario=F
     )
 
 
-# Load settings and run tuning, the main benchmark, and optional pilots.
-# Record success or failure and generate the report only after experiments finish.
+# Run tuning and evaluation, followed by optional matched-budget pilot studies.
+# Save each scenario separately and generate per-type and paired analysis reports.
 def main(arguments):
     settings, config = read_settings(arguments)
     for name in (
@@ -458,6 +462,11 @@ def main(arguments):
         if settings.profile == "full" and not settings.skip_scenarios:
             populations = {"training": TRAIN_TYPES, "validation": VALIDATION_TYPES}
             for name, changes in SCENARIOS.items():
+                if (
+                    name == "no_practice_history"
+                    and not config.observe_practice_history
+                ):
+                    continue
                 scenario_config = replace(config, **changes)
                 run_benchmark(
                     scenario_config,

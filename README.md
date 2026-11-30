@@ -137,3 +137,10 @@ The completed run creates:
 ## Scope
 
 This project studies reinforcement learning in a controlled, hand-designed simulator. Hidden student characteristics and compressed observations make the learning problem partially observable. The findings describe the simulated populations and do not establish effectiveness for real students.
+
+Analysis update: New full runs also include a matched-budget `control` pilot and
+an observation-only `no_practice_history` pilot. Reports add `student_summary.csv`,
+`paired_comparisons.csv`, and `pilot_comparisons.csv` when available. Existing runs
+remain readable but lack these new pilot measurements; use a fresh output folder
+for a complete rerun. Figure labels now use saved settings and support runs with
+no matched learners or only one seed.
