@@ -11,7 +11,7 @@ from study_env import Config, StudyEnv, ACTIONS, TEST_TYPES
 # Load its settings, choose a test student, and print every activity and state.
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--policy", default="results/qlearning_seed0.npz")
+    parser.add_argument("--policy", default="new_results/expected_sarsa_seed0.npz")
     parser.add_argument(
         "--student", type=int, choices=range(len(TEST_TYPES)), default=0
     )
@@ -25,7 +25,9 @@ def main():
     saved = np.load(path, allow_pickle=False)
     config = Config(**json.loads(str(saved["config_json"])))
     learner = json.loads(str(saved["learner_json"]))
-    environment = StudyEnv(config, learner["bins"], args.seed)
+    environment = StudyEnv(
+        config, learner["bins"], args.seed, fatigue_bins=learner.get("fatigue_bins")
+    )
     observation = environment.reset(TEST_TYPES[args.student])
     print("Step  Action       New       Consolidated   Fatigue   Time left")
     for step in range(config.horizon):

@@ -52,8 +52,10 @@ def heuristic_action(environment, settings):
 
 # Measure one policy on one student type without learning.
 # Run reproducible episodes and summarize scores, burnout, and action counts.
-def evaluate(config, policy, student, episodes, seed, reference, bins=3):
-    environment = StudyEnv(config, bins, seed)
+def evaluate(
+    config, policy, student, episodes, seed, reference, bins=3, fatigue_bins=None
+):
+    environment = StudyEnv(config, bins, seed, fatigue_bins=fatigue_bins)
     action_random = np.random.default_rng(np.random.SeedSequence([seed, 991]))
     episode_results = []
     counts = np.zeros(4, dtype=int)
