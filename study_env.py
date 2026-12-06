@@ -119,24 +119,28 @@ def transition(states, action, student, config, standard_noise=0.0):
 class ObservationEncoder:
 
     # Prepare the table-index layout for observable student states.
-    # Store bin counts and horizon, then calculate the number of Q-table rows.
-    def __init__(self, horizon, bins=3):
-        if bins < 2 or horizon < 1:
+    # Knowledge uses `bins` levels; fatigue may use a finer `fatigue_bins` grid
+    # because burnout risk depends on fatigue more sharply than on knowledge.
+    # With fatigue_bins == bins the layout is identical to the original encoder.
+    def __init__(self, horizon, bins=3, fatigue_bins=None):
+        fatigue_bins = bins if fatigue_bins is None else int(fatigue_bins)
+        if bins < 2 or fatigue_bins < 2 or horizon < 1:
             raise ValueError("Invalid encoder dimensions")
-        self.horizon, self.bins = (horizon, bins)
-        self.size = bins**3 * (horizon + 1) * 3
+        self.horizon, self.bins, self.fatigue_bins = (horizon, bins, fatigue_bins)
+        self.size = bins**2 * fatigue_bins * (horizon + 1) * 3
 
     # Convert an observed student state into one Q-table row number.
     # Combine knowledge bins, fatigue, remaining time, and practice history.
     def encode(self, state, remaining, history):
         if not 0 <= remaining <= self.horizon or history not in (0, 1, 2):
             raise ValueError("Invalid time/history")
-        bins = self.bins
-        new_knowledge, consolidated, fatigue = (
-            min(bins - 1, max(0, int(float(x) * bins))) for x in state
+        bins, fatigue_bins = self.bins, self.fatigue_bins
+        new_knowledge, consolidated = (
+            min(bins - 1, max(0, int(float(x) * bins))) for x in state[:2]
         )
+        fatigue = min(fatigue_bins - 1, max(0, int(float(state[2]) * fatigue_bins)))
         return (
-            ((new_knowledge * bins + consolidated) * bins + fatigue)
+            ((new_knowledge * bins + consolidated) * fatigue_bins + fatigue)
             * (self.horizon + 1)
             + remaining
         ) * 3 + history
@@ -146,8 +150,9 @@ class StudyEnv:
 
     # Prepare a continuous student simulator with reproducible randomness.
     # Store environment settings, observation bins, and the initial random seed.
-    def __init__(self, config=Config(), bins=3, seed=0):
-        self.cfg, self.encoder = (config, ObservationEncoder(config.horizon, bins))
+    def __init__(self, config=Config(), bins=3, seed=0, fatigue_bins=None):
+        self.cfg = config
+        self.encoder = ObservationEncoder(config.horizon, bins, fatigue_bins)
         self.seed = int(seed)
         self.episode = 0
         self.done = True
@@ -215,31 +220,12 @@ class StudyEnv:
                 self.history = 2
             if not config.observe_practice_history:
                 self.history = 0
-        learning_rate, fatigue_rate = self.student
-        new_knowledge, consolidated, fatigue = (self.n, self.c, self.f)
-        if action == 0:
-            new_knowledge += (
-                learning_rate * (1 - fatigue) * (1 - new_knowledge - consolidated)
-                + config.noise_std * noise
-            )
-            fatigue += fatigue_rate * config.study_cost
-        elif action in (1, 2):
-            gain = (
-                (config.consolidation if action == 1 else config.recall)
-                * (1 - fatigue)
-                * new_knowledge
-            )
-            new_knowledge -= gain
-            consolidated += gain
-            fatigue += fatigue_rate * (
-                config.review_cost if action == 1 else config.practice_cost
-            )
-        else:
-            fatigue = max(0.0, fatigue - config.break_recovery)
-        self.c = min(1.0, max(0.0, consolidated))
-        self.n = min(1 - self.c, max(0.0, new_knowledge)) * (1 - config.forgetting)
-        burnout = fatigue >= config.burnout_threshold - 1e-12
-        self.f = min(1.0, fatigue)
+        # Use the same vectorised dynamics as the planner (single source of truth).
+        next_state, burnout = transition(
+            (self.n, self.c, self.f), action, self.student, config, noise
+        )
+        self.n, self.c, self.f = (float(v) for v in next_state)
+        burnout = bool(burnout)
         self.remaining -= 1
         self.done = burnout or self.remaining == 0
         if burnout:

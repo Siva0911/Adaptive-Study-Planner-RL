@@ -13,7 +13,7 @@ import platform
 import time
 import numpy as np
 from study_env import Config, TRAIN_TYPES, VALIDATION_TYPES, TEST_TYPES
-from agents import LearnerConfig, train
+from agents import LearnerConfig, METHODS, train
 from oracle import NumericalOracle
 from evaluation import FIXED_CYCLES, HEURISTICS, evaluate, aggregate
 
@@ -22,6 +22,10 @@ PROFILES = (
     LearnerConfig(alpha=0.15, epsilon_final=0.0),
     LearnerConfig(bins=5),
     LearnerConfig(bins=5, alpha=0.15, epsilon_final=0.0),
+    # Finer fatigue grid only: burnout risk is driven by fatigue, and the tuned
+    # heuristic already gets a 5-level view, so learners get the same option.
+    LearnerConfig(fatigue_bins=6),
+    LearnerConfig(fatigue_bins=6, alpha=0.15, epsilon_final=0.0),
 )
 SCENARIOS = {
     "control": {},
@@ -119,6 +123,7 @@ def save_results(
         dict(
             config=asdict(cfg),
             selected_learners=selected,
+            methods=list(selected),
             fixed=baseline[0],
             heuristic=baseline[1],
             episodes=episodes,
@@ -189,6 +194,13 @@ def read_settings(args):
     for name in ("matched", "skip_scenarios"):
         if getattr(args, name) is None:
             setattr(args, name, settings.getboolean("run", name))
+    if getattr(args, "methods", None) is None:
+        args.methods = settings.get("run", "methods", fallback=",".join(METHODS))
+    if isinstance(args.methods, str):
+        args.methods = tuple(m.strip() for m in args.methods.split(",") if m.strip())
+    unknown = set(args.methods) - set(METHODS)
+    if not args.methods or unknown:
+        raise ValueError(f"methods must be a subset of {METHODS}; got {args.methods}")
     for name in (
         "episodes",
         "seeds",
@@ -240,7 +252,7 @@ def run_seed(
     learner_configs = {}
     curves = []
     elapsed = {}
-    for method in ("qlearning", "sarsa"):
+    for method in selected:
         learner = LearnerConfig(**selected[method])
         before = time.perf_counter()
         q, learning = train(cfg, learner, method, seed, episodes)
@@ -256,7 +268,7 @@ def run_seed(
         curves.extend((dict(seed=seed, method=method, **r) for r in learning))
     if matched:
         common = LearnerConfig()
-        for method in ("qlearning", "sarsa"):
+        for method in selected:
             q, learning = train(cfg, common, method, seed + 3000, episodes)
             name = method + "_matched"
             policies[name] = dict(kind="learner", q=q)
@@ -275,8 +287,9 @@ def run_seed(
             for method, policy in policies.items():
                 if method in learner_configs:
                     bins = learner_configs[method].bins
+                    fatigue_bins = learner_configs[method].fatigue_bins
                 else:
-                    bins = 3
+                    bins, fatigue_bins = 3, None
                 metrics = evaluate(
                     cfg,
                     policy,
@@ -285,6 +298,7 @@ def run_seed(
                     1900000 + seed * 10000 + pi * 1000 + ti,
                     reference,
                     bins,
+                    fatigue_bins,
                 )
                 rows.append(
                     dict(
@@ -304,7 +318,7 @@ def run_seed(
 def select_learners(config, settings, directory):
     tuning = []
     tuning_seeds = (101,) if settings.profile == "smoke" else (101, 102)
-    for method in ("qlearning", "sarsa"):
+    for method in settings.methods:
         for index, learner in enumerate(PROFILES):
             for seed in tuning_seeds:
                 q_table, _ = train(
@@ -321,6 +335,7 @@ def select_learners(config, settings, directory):
                         480000 + seed * 100 + student_index,
                         reference,
                         learner.bins,
+                        learner.fatigue_bins,
                     )
                     scores.append(result["objective_return"])
                 tuning.append(
@@ -337,7 +352,7 @@ def select_learners(config, settings, directory):
             )
     write_csv(directory / "tuning.csv", tuning)
     selected = {}
-    for method in ("qlearning", "sarsa"):
+    for method in settings.methods:
         best_score = -float("inf")
         for index, learner in enumerate(PROFILES):
             scores = []
@@ -507,6 +522,10 @@ if __name__ == "__main__":
         p.add_argument("--" + name, type=int)
     p.add_argument(
         "--skip-scenarios", action=argparse.BooleanOptionalAction, default=None
+    )
+    p.add_argument(
+        "--methods",
+        help="Comma-separated learners, subset of " + ",".join(METHODS),
     )
     p.add_argument(
         "--matched",

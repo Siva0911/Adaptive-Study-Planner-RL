@@ -9,6 +9,9 @@ import json
 from statistics import mean
 from evaluation import mean_ci
 
+# All learners the pipeline can produce; absent ones are skipped everywhere.
+LEARNERS = ("qlearning", "sarsa", "expected_sarsa", "double_qlearning")
+
 
 # Read CSV data into a list of rows.
 # Open the requested file and keep its column names with each row.
@@ -111,9 +114,7 @@ def main_analysis(root):
         "|---|---|---|---:|---:|---:|---:|",
     ]
     for row in students:
-        if row["population"] != "test" or row["method"] not in (
-            "qlearning",
-            "sarsa",
+        if row["population"] != "test" or row["method"] not in LEARNERS + (
             "heuristic",
         ):
             continue
@@ -128,9 +129,15 @@ def main_analysis(root):
     comparisons = []
     pairs = (
         ("sarsa", "qlearning"),
+        ("expected_sarsa", "sarsa"),
+        ("double_qlearning", "qlearning"),
         ("sarsa", "heuristic"),
         ("qlearning", "heuristic"),
+        ("expected_sarsa", "heuristic"),
+        ("double_qlearning", "heuristic"),
         ("sarsa_matched", "qlearning_matched"),
+        ("expected_sarsa_matched", "sarsa_matched"),
+        ("double_qlearning_matched", "qlearning_matched"),
     )
     for population in sorted({row["population"] for row in rows}):
         for first_method, second_method in pairs:
@@ -248,7 +255,7 @@ def pilot_analysis(root):
             raise ValueError("History ablation must change observation access only")
         rows = read(path)
         for population in sorted({row["population"] for row in rows}):
-            for method in ("qlearning", "sarsa"):
+            for method in LEARNERS:
                 first = [
                     row
                     for row in rows
@@ -259,6 +266,8 @@ def pilot_analysis(root):
                     for row in control_rows
                     if row["population"] == population and row["method"] == method
                 ]
+                if not first or not second:
+                    continue
                 for metric in ("objective_return", "exam_score", "burnout_rate"):
                     difference, interval, seeds = paired_difference(
                         first, second, metric
@@ -353,7 +362,7 @@ def generate(root):
     ]
     for path in sorted((root / "scenarios").glob("*/summary.csv")):
         for row in read(path):
-            if row["method"] not in ("qlearning", "sarsa"):
+            if row["method"] not in LEARNERS:
                 continue
             if row["reference_ratio"]:
                 ratio = f"{100 * float(row['reference_ratio']):.2f}"

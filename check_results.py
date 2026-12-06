@@ -22,8 +22,9 @@ def check(root):
     run_config = json.loads((root / "config.json").read_text(encoding="utf-8"))
     metrics = read(root / "metrics.csv")
     curves = read(root / "learning_curves.csv")
-    methods = ("random", "fixed", "heuristic", "oracle", "qlearning", "sarsa") + (
-        ("qlearning_matched", "sarsa_matched")
+    learners = tuple(run_config.get("methods", ("qlearning", "sarsa")))
+    methods = ("random", "fixed", "heuristic", "oracle") + learners + (
+        tuple(m + "_matched" for m in learners)
         if run_config["matched_comparison"]
         else ()
     )
@@ -96,13 +97,17 @@ def check(root):
                 assert str(value) == saved_row[key]
     seeds = sorted({int(row["seed"]) for row in metrics})
     assert len(seeds) == run_config["seeds"]
-    trained = [m for m in methods if m.startswith(("qlearning", "sarsa"))]
+    trained = [m for m in methods if m.startswith(learners)]
     for seed in seeds:
         for method in trained:
             saved = np.load(root / f"{method}_seed{seed}.npz", allow_pickle=False)
             learner = json.loads(str(saved["learner_json"]))
+            fatigue_bins = learner.get("fatigue_bins") or learner["bins"]
             expected_shape = (
-                learner["bins"] ** 3 * (run_config["config"]["horizon"] + 1) * 3,
+                learner["bins"] ** 2
+                * fatigue_bins
+                * (run_config["config"]["horizon"] + 1)
+                * 3,
                 4,
             )
             assert saved["q"].shape == expected_shape
